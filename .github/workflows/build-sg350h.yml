@@ -1,0 +1,108 @@
+name: Build ZWRT SG350H Firmware
+
+# 手动触发: Actions -> Build ZWRT SG350H Firmware -> Run workflow
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zwrt-build-sg350h-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build star_sg350h (ZTE ZX279133)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    env:
+      # 编译机型: STAR SG350H (兼容 SG351 / SG350 v1.1)
+      DEVICE_PROFILE: star_sg350h
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # OpenWrt 全量编译约需 20GB 以上磁盘, 先清理 runner 上的无用大目录
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get clean
+          df -h /
+
+      # 依赖清单对应 README「编译指南 -> 环境准备」, 并按 Ubuntu 24.04 的包名做了对齐
+      # (libgmp-dev / libgnutls28-dev / genisoimage), 额外补 rsync
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ca-certificates clang cmake cpio curl device-tree-compiler ecj fastjar \
+            file flex gawk gettext gcc-multilib g++-multilib git gperf haveged \
+            help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev \
+            libgmp-dev libgnutls28-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev \
+            libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev lld llvm lrzsz \
+            genisoimage msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 \
+            python3-pip python3-ply python3-docutils python3-pyelftools python3-setuptools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+          df -h /
+
+      # dl/ 缓存: 源码包下载耗时占比较高, 命中缓存可显著缩短 make download
+      - name: Restore download cache
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: zwrt-dl-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-dl-${{ runner.os }}-
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      # 与 README「方式二」一致的三行机型配置; 额外打开 ramdisk 以产出
+      # initramfs-factory.bin / *.itb (SG350H 的 ARTIFACTS 依赖该开关)
+      - name: Configure target ${{ env.DEVICE_PROFILE }}
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          EOF
+          make defconfig
+          echo "--- 生效的关键配置 ---"
+          grep -E '^CONFIG_TARGET_(zte|zte_zx279133_DEVICE)|^CONFIG_TARGET_ROOTFS_INITRAMFS' .config
+
+      - name: Download package sources
+        run: |
+          make download -j$(nproc) || make download -j1 V=s
+
+      - name: Compile firmware
+        run: |
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Show build output
+        if: always()
+        run: |
+          ls -lh bin/targets/zte/zx279133/ || true
+          echo "--- sha256sums ---"
+          cat bin/targets/zte/zx279133/sha256sums 2>/dev/null || true
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-sg350h-${{ github.run_number }}
+          path: |
+            bin/targets/zte/zx279133/*.bin
+            bin/targets/zte/zx279133/*.itb
+            bin/targets/zte/zx279133/*.manifest
+            bin/targets/zte/zx279133/sha256sums
+            bin/targets/zte/zx279133/profiles.json
+          if-no-files-found: error
+          retention-days: 30
