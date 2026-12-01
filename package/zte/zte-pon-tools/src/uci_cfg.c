@@ -1756,6 +1756,12 @@ static void apply_common_pon_opt(struct zte_uci_cfg *cfg, const char *key,
 
 		if (gp >= 1UL && gp <= 8UL)
 			cfg->ge_ports = (uint8_t)gp;
+	} else if (!strcmp(key, "led_pon") && *val) {
+		snprintf(cfg->led_pon, sizeof(cfg->led_pon), "%s", val);
+	} else if (!strcmp(key, "led_los") && *val) {
+		snprintf(cfg->led_los, sizeof(cfg->led_los), "%s", val);
+	} else if (!strcmp(key, "led_status_fallback") && *val) {
+		cfg->led_fallback_disabled = strcmp(val, "0") == 0;
 	}
 }
 

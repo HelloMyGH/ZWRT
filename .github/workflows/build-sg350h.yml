@@ -67,6 +67,11 @@ jobs:
 
       # 与 README「方式二」一致的三行机型配置; 额外打开 ramdisk 以产出
       # initramfs-factory.bin / *.itb (SG350H 的 ARTIFACTS 依赖该开关)
+      #
+      # luci-app-prism 依赖见 package/fxfall/luci-app-prism/Makefile:
+      #   luci-base rpcd kmod-npu-tun(TARGET_zte) kmod-nft-core nftables-json
+      #   ip-full ca-bundle uclient-fetch
+      # 其中 "+xxx" 依赖会被 defconfig 自动 select, 这里显式写出以便核对与回溯。
       - name: Configure target ${{ env.DEVICE_PROFILE }}
         run: |
           cat > .config <<'EOF'
@@ -74,10 +79,23 @@ jobs:
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_PACKAGE_luci-app-prism=y
+          CONFIG_PACKAGE_luci-base=y
+          CONFIG_PACKAGE_rpcd=y
+          CONFIG_PACKAGE_kmod-npu-tun=y
+          CONFIG_PACKAGE_kmod-nft-core=y
+          CONFIG_PACKAGE_nftables-json=y
+          CONFIG_PACKAGE_ip-full=y
+          CONFIG_PACKAGE_ca-bundle=y
+          CONFIG_PACKAGE_uclient-fetch=y
           EOF
           make defconfig
           echo "--- 生效的关键配置 ---"
           grep -E '^CONFIG_TARGET_(zte|zte_zx279133_DEVICE)|^CONFIG_TARGET_ROOTFS_INITRAMFS' .config
+          grep -E '^CONFIG_PACKAGE_(luci-app-prism|luci-base|rpcd|kmod-npu-tun|kmod-nft-core|nftables-json|ip-full|ca-bundle|uclient-fetch)=' .config || true
+          # 机型/插件被 defconfig 丢弃时立即失败, 避免白跑几小时编译
+          grep -q '^CONFIG_PACKAGE_luci-app-prism=y' .config || { echo "ERROR: luci-app-prism 未生效"; exit 1; }
+          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y' .config || { echo "ERROR: star_sg350h 未生效"; exit 1; }
 
       - name: Download package sources
         run: |

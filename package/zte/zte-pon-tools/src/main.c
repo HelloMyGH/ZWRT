@@ -313,10 +313,80 @@ static void find_led_dir_suffix(const char *suffix, char *out, size_t out_sz)
 	closedir(dir);
 }
 
+static void led_dir_from_name(const char *name, char *out, size_t out_sz)
+{
+	if (!out || out_sz == 0U)
+		return;
+	out[0] = '\0';
+	if (!name || !*name)
+		return;
+	if (name[0] == '/') {
+		if ((size_t)snprintf(out, out_sz, "%s", name) >= out_sz) {
+			out[0] = '\0';
+			return;
+		}
+	} else if ((size_t)snprintf(out, out_sz, "/sys/class/leds/%s", name) >= out_sz) {
+		out[0] = '\0';
+		return;
+	}
+	if (access(out, F_OK) != 0)
+		out[0] = '\0';
+}
+
+static bool board_has_power_status_led(void)
+{
+	char model[128] = { 0 };
+	ssize_t n;
+	int fd;
+
+	fd = open("/proc/device-tree/model", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		fd = open("/sys/firmware/devicetree/base/model",
+			  O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	n = read(fd, model, sizeof(model) - 1U);
+	close(fd);
+	if (n <= 0)
+		return false;
+	model[n] = '\0';
+	return strstr(model, "SG350H") != NULL || strstr(model, "SG351") != NULL;
+}
+
 static void pon_leds_init(struct zte_pond_ctx *ctx)
 {
-	find_led_dir_suffix(":pon", ctx->led_pon_dir, sizeof(ctx->led_pon_dir));
-	find_led_dir_suffix(":los", ctx->led_los_dir, sizeof(ctx->led_los_dir));
+	ctx->led_power_status = false;
+
+	if (ctx->cfg.led_pon[0])
+		led_dir_from_name(ctx->cfg.led_pon,
+				  ctx->led_pon_dir, sizeof(ctx->led_pon_dir));
+	else
+		find_led_dir_suffix(":pon", ctx->led_pon_dir,
+				    sizeof(ctx->led_pon_dir));
+
+	if (ctx->cfg.led_los[0])
+		led_dir_from_name(ctx->cfg.led_los,
+				  ctx->led_los_dir, sizeof(ctx->led_los_dir));
+	else
+		find_led_dir_suffix(":los", ctx->led_los_dir,
+				    sizeof(ctx->led_los_dir));
+
+	/*
+	 * SG350H has no dedicated PON/LOS LED described in its device tree
+	 * (the OEM DTB only exposes power/USB LEDs). Fall back to the power
+	 * LED as a combined status indicator so registration/connection can
+	 * still be judged without logging in:
+	 *   solid         = registered (O5)
+	 *   slow blink    = optical signal OK, not yet registered
+	 *   fast blink    = no optical signal (LOS)
+	 */
+	if (!ctx->led_pon_dir[0] && !ctx->led_los_dir[0] &&
+	    !ctx->cfg.led_fallback_disabled && board_has_power_status_led()) {
+		led_dir_from_name("green:power", ctx->led_pon_dir,
+				  sizeof(ctx->led_pon_dir));
+		ctx->led_power_status = ctx->led_pon_dir[0] != '\0';
+	}
+
 	ctx->led_pon_mode = -1;
 	ctx->led_los_mode = -1;
 }
@@ -324,6 +394,25 @@ static void pon_leds_init(struct zte_pond_ctx *ctx)
 static void pon_leds_apply(struct zte_pond_ctx *ctx, int8_t pon_mode,
 			   int8_t los_mode)
 {
+	if (ctx->led_power_status) {
+		int8_t mode = los_mode ? 3 : (pon_mode == 2 ? 2 : 1);
+
+		if (mode == ctx->led_pon_mode)
+			return;
+		if (mode == 2) {
+			write_sysfs_str(ctx->led_pon_dir, "trigger", "none");
+			write_sysfs_str(ctx->led_pon_dir, "brightness", "1");
+		} else {
+			write_sysfs_str(ctx->led_pon_dir, "trigger", "timer");
+			write_sysfs_str(ctx->led_pon_dir, "delay_on",
+					mode == 3 ? "150" : "750");
+			write_sysfs_str(ctx->led_pon_dir, "delay_off",
+					mode == 3 ? "150" : "1750");
+		}
+		ctx->led_pon_mode = mode;
+		return;
+	}
+
 	if (ctx->led_los_dir[0] && los_mode != ctx->led_los_mode) {
 		write_sysfs_str(ctx->led_los_dir, "trigger", "none");
 		write_sysfs_str(ctx->led_los_dir, "brightness",
@@ -512,6 +601,7 @@ static void reload_runtime_cfg(struct zte_pond_ctx *ctx, const char *pon_cfg_pat
 			       &ctx->fac, &new_cfg);
 	ctx->cfg = new_cfg;
 	load_local_mac(ctx);
+	pon_leds_init(ctx);
 
 	if (was_epon != zte_mode_is_epon(ctx->cfg.pon_mode)) {
 		if (was_epon)

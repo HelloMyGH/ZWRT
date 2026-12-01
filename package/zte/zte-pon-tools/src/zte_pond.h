@@ -229,6 +229,10 @@ struct zte_uci_cfg {
 	char oam_profile[16];
 	uint8_t ctc_oui[3];
 	uint8_t ge_ports;
+	/* Optional optical status LED mapping (/sys/class/leds/<name>). */
+	char led_pon[32];
+	char led_los[32];
+	bool led_fallback_disabled;
 };
 
 int zte_load_uci_cfg(const char *pon_cfg_path, const char *legacy_zte_cfg_path,
@@ -410,6 +414,7 @@ struct zte_pond_ctx {
 	char led_los_dir[160];
 	int8_t led_pon_mode;
 	int8_t led_los_mode;
+	bool led_power_status;	/* shared power LED fallback (SG350H) */
 	uint64_t next_led_poll_ms;
 
 	/* Event ring */
