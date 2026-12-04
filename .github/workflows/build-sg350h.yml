@@ -22,8 +22,13 @@ jobs:
       DEVICE_PROFILE: star_sg350h
 
     steps:
-      - name: Checkout repository
+      # 固定拉取上游源码仓库 fxfall/ZWRT, 与触发本工作流的 fork/分支无关
+      - name: Checkout ZWRT source (fxfall/ZWRT)
         uses: actions/checkout@v4
+        with:
+          repository: fxfall/ZWRT
+          ref: master
+          fetch-depth: 1
 
       # OpenWrt 全量编译约需 20GB 以上磁盘, 先清理 runner 上的无用大目录
       - name: Free disk space
